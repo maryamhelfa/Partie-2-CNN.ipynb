@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lecteur de plaques marocaines</title>
+<style>
+:root{--fond:#eef0ee;--carte:#fff;--encre:#17211c;--doux:#5b6861;--trait:#cfd6d1;--vert:#0b6b43;--alerte:#9a4a00;--erreur:#a61b1b}
+@media(prefers-color-scheme:dark){:root{--fond:#121715;--carte:#1b2220;--encre:#e8eeea;--doux:#9daaa3;--trait:#35403b;--vert:#4cc38a;--alerte:#f0a35a;--erreur:#ff8a8a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fond);color:var(--encre);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:28px 20px 48px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}
+p{margin:0}.doux{color:var(--doux);font-size:14px}
+.grille{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px;margin:22px 0 30px;align-items:start}
+@media(max-width:800px){.grille{grid-template-columns:minmax(0,1fr)}}
+#zone{position:relative;min-height:300px;background:var(--carte);border:2px dashed var(--trait);border-radius:10px;display:grid;place-items:center;overflow:hidden}
+#zone.pleine{border-style:solid;min-height:0}#zone.survol{border-color:var(--vert)}
+#vide{text-align:center;padding:24px}#vide p{margin-bottom:14px}
+canvas{display:block;max-width:100%;touch-action:none;cursor:crosshair}
+[hidden]{display:none!important}
+button,.btn{font:inherit;font-weight:600;padding:9px 16px;border-radius:7px;border:1px solid var(--trait);background:var(--carte);color:var(--encre);cursor:pointer;display:inline-block}
+.btn.plein{background:#0b6b43;border-color:#0b6b43;color:#fff}
+button:focus-visible,input:focus-visible+.btn,canvas:focus-visible{outline:3px solid var(--vert);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+.barre{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 6px}
+#plaque{display:grid;grid-template-columns:1fr auto auto;direction:ltr;background:#fdfdfb;color:#111;border:4px solid #111;border-radius:9px;font:600 clamp(30px,5vw,46px)/1 Bahnschrift,"DIN Alternate","Arial Narrow",sans-serif;font-variant-numeric:tabular-nums;text-align:center}
+#plaque span{padding:18px 14px;min-width:62px}#plaque span+span{border-left:3px solid #111}
+#lettre{font-family:Arial,sans-serif}
+#etat{margin:14px 0;font-weight:600;min-height:24px}.ok{color:var(--vert)}.moyen{color:var(--alerte)}.err{color:var(--erreur)}
+#autres{margin:6px 0 16px;padding:0;list-style:none}#autres li{display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid var(--trait);font-variant-numeric:tabular-nums}
+#ex{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+#ex button{padding:0;overflow:hidden;height:66px;border-radius:7px}#ex img{width:100%;height:100%;object-fit:cover;display:block}
+#ex button[aria-pressed=true]{outline:3px solid var(--vert)}
+</style>
+</head>
+<body><main>
+<h1>Lecteur de plaques marocaines</h1>
+<p class="doux">La photo est analysée sur cet ordinateur et n'est pas enregistrée.</p>
+<div class="grille">
+ <section aria-label="Photo">
+  <div id="zone">
+   <div id="vide"><p>Déposez une photo ici, collez-la, ou</p>
+    <input type="file" id="f1" accept="image/*"><label class="btn plein" for="f1">Choisir une photo</label></div>
+   <canvas id="c" hidden tabindex="0" aria-label="Photo : tracez un cadre autour de la plaque"></canvas>
+  </div>
+  <div class="barre" id="outils" hidden>
+   <input type="file" id="f2" accept="image/*"><label class="btn" for="f2">Autre photo</label>
+   <button id="tout">Lire l'image entière</button></div>
+  <p class="doux" id="aide" hidden>Si on voit toute la voiture, tracez un cadre autour de la plaque.</p>
+ </section>
+ <section aria-label="Résultat">
+  <h2>Plaque lue</h2>
+  <div id="plaque"><span id="num">–</span><span id="lettre">–</span><span id="reg">–</span></div>
+  <p id="etat" role="status" class="doux">En attente d'une photo</p>
+  <div id="suite" hidden><h2>Autres lectures possibles</h2><ul id="autres"></ul></div>
+  <button id="copier" disabled>Copier</button>
+ </section>
+</div>
+<h2>Essayer avec une vraie plaque</h2><div id="ex"></div>
+</main>
+<script>
+const $=i=>document.getElementById(i),c=$('c'),x=c.getContext('2d');
+let img=null,cadre=null,debut=null,tour=0,texte='';
+function dessiner(){
+  x.drawImage(img,0,0,c.width,c.height);
+  if(!cadre)return;
+  const[a,b,w,h]=cadre;
+  x.fillStyle='rgba(0,0,0,.5)';x.beginPath();x.rect(0,0,c.width,c.height);x.rect(a,b,w,h);x.fill('evenodd');
+  x.strokeStyle='#4cc38a';x.lineWidth=Math.max(2,c.width/300);x.strokeRect(a,b,w,h);
+}
+function etat(t,k){$('etat').textContent=t;$('etat').className=k||'doux'}
+function vider(){for(const i of['num','lettre','reg'])$(i).textContent='–';$('suite').hidden=true;$('copier').disabled=true}
+async function ouvrir(blob){
+  let n;try{n=await createImageBitmap(blob)}catch{vider();etat("Ce fichier n'est pas une image lisible (JPG, PNG ou WebP).",'err');return}
+  img=n;const k=Math.min(1,2000/Math.max(n.width,n.height));
+  c.width=Math.round(n.width*k);c.height=Math.round(n.height*k);
+  c.style.width=c.width<600?'100%':'';cadre=null;
+  $('vide').hidden=true;c.hidden=$('outils').hidden=$('aide').hidden=false;$('zone').classList.add('pleine');
+  dessiner();
+  if(n.width/n.height>=1.15&&n.width/n.height<8&&n.width<900||n.width/n.height>=2)lire();
+  else{vider();etat('Tracez un cadre autour de la plaque pour la lire.')}
+}
+async function lire(){
+  const moi=++tour,k=img.width/c.width,[a,b,w,h]=(cadre||[0,0,c.width,c.height]).map(v=>v*k);
+  const d=document.createElement('canvas');d.width=Math.max(1,Math.round(w));d.height=Math.max(1,Math.round(h));
+  d.getContext('2d').drawImage(img,a,b,w,h,0,0,d.width,d.height);
+  etat('Lecture…');
+  try{
+    const corps=await new Promise(r=>d.toBlob(r,'image/png'));
+    const rep=await fetch('/lire',{method:'POST',body:corps}),j=await rep.json();
+    if(moi!==tour)return;
+    if(!rep.ok)throw Error(j.detail);
+    const l=j.lectures;vider();
+    if(!l.length||l[0].confiance<.2){etat('Aucune plaque lisible. Cadrez la plaque de plus près.','err');return}
+    const p=l[0],pc=v=>v>.995?'plus de 99 %':Math.round(v*100)+' %';
+    $('num').textContent=p.numero;$('lettre').textContent=p.lettre;$('reg').textContent=p.region;
+    texte=`${p.numero} | ${p.lettre} | ${p.region}`;$('copier').disabled=false;
+    p.confiance>=j.seuil?etat(`Confiance ${pc(p.confiance)}, lue en ${Math.round(j.ms)} ms`,'ok')
+      :etat(`À vérifier : confiance ${pc(p.confiance)}`,'moyen');
+    const o=l.slice(1).filter(v=>v.confiance>=.02);
+    $('suite').hidden=!o.length;$('autres').replaceChildren(...o.map(v=>{
+      const li=document.createElement('li'),s=document.createElement('bdi'),t=document.createElement('span');
+      s.dir='ltr';s.textContent=`${v.numero} | ${v.lettre} | ${v.region}`;t.textContent=pc(v.confiance);li.append(s,t);return li}));
+  }catch(e){if(moi===tour){vider();etat(e instanceof TypeError?"Le serveur ne répond pas. Relancez python app.py.":e.message,'err')}}
+}
+function pos(e){const r=c.getBoundingClientRect();return[Math.min(c.width,Math.max(0,(e.clientX-r.left)*c.width/r.width)),Math.min(c.height,Math.max(0,(e.clientY-r.top)*c.height/r.height))]}
+c.onpointerdown=e=>{debut=pos(e);c.setPointerCapture(e.pointerId)};
+c.onpointermove=e=>{if(!debut)return;const p=pos(e);cadre=[Math.min(p[0],debut[0]),Math.min(p[1],debut[1]),Math.abs(p[0]-debut[0]),Math.abs(p[1]-debut[1])];dessiner()};
+c.onpointerup=e=>{if(!debut)return;debut=null;if(cadre&&cadre[2]>c.width*.02&&cadre[3]>c.height*.01)lire();else{cadre=null;dessiner()}};
+c.onpointercancel=()=>{debut=null;cadre=null;dessiner()};
+$('tout').onclick=()=>{cadre=null;dessiner();lire()};
+function choisi(b){for(const o of $('ex').children)o.setAttribute('aria-pressed',o===b)}
+for(const i of['f1','f2'])$(i).onchange=e=>{const f=e.target.files[0];if(f){choisi();ouvrir(f)}e.target.value=''};
+addEventListener('paste',e=>{const f=[...e.clipboardData.files][0];if(f){choisi();ouvrir(f)}});
+addEventListener('dragover',e=>{e.preventDefault();$('zone').classList.add('survol')});
+addEventListener('dragleave',()=>$('zone').classList.remove('survol'));
+addEventListener('drop',e=>{e.preventDefault();$('zone').classList.remove('survol');const f=e.dataTransfer.files[0];if(f){choisi();ouvrir(f)}});
+$('copier').onclick=async()=>{await navigator.clipboard.writeText(texte);$('copier').textContent='Copié';setTimeout(()=>$('copier').textContent='Copier',1500)};
+fetch('/exemples').then(r=>r.json()).then(({n})=>{for(let i=0;i<n;i++){
+  const b=document.createElement('button'),m=new Image;m.src='/exemples/'+i;m.alt='Exemple '+(i+1);m.loading='lazy';b.append(m);
+  b.setAttribute('aria-pressed',false);
+  b.onclick=async()=>{choisi(b);ouvrir(await(await fetch(m.src)).blob());$('zone').scrollIntoView({block:'nearest',behavior:'smooth'})};$('ex').append(b)}});
+</script></body></html>
