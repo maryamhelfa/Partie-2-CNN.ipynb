@@ -1,2 +1,6 @@
 __pycache__/
-donnees/
+*.pyc
+plaques_detectees/
+journal*.csv
+sortie_annotee.mp4
+.env
