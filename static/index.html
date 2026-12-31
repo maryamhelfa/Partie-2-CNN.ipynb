@@ -19,6 +19,8 @@ p{margin:0}.doux{color:var(--doux);font-size:14px}
 canvas{display:block;max-width:100%;touch-action:none;cursor:crosshair}
 #direct{position:relative;width:100%}video{display:block;width:100%}
 #guide{position:absolute;left:10%;top:50%;width:80%;aspect-ratio:3;transform:translateY(-50%);border:3px solid #4cc38a;border-radius:8px;box-shadow:0 0 0 2000px rgba(0,0,0,.35);pointer-events:none}
+#guide.lu{border-width:6px}
+.src[aria-pressed=true]{border-color:var(--vert);box-shadow:inset 0 0 0 2px var(--vert);color:var(--vert)}
 select{font:inherit;max-width:100%;padding:7px 10px;border-radius:7px;border:1px solid var(--trait);background:var(--carte);color:var(--encre)}
 [hidden]{display:none!important}
 button,.btn{font:inherit;font-weight:600;padding:9px 16px;border-radius:7px;border:1px solid var(--trait);background:var(--carte);color:var(--encre);cursor:pointer;display:inline-block}
@@ -50,9 +52,10 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
    <canvas id="c" hidden tabindex="0" aria-label="Photo : tracez un cadre autour de la plaque"></canvas>
   </div>
   <div id="reglages" hidden>
-   <p class="doux">Placez la plaque dans le cadre vert, bien nette.</p>
+   <div class="barre" role="group" aria-label="Choix de la caméra"><button class="src" id="pc" aria-pressed="false">Caméra du PC</button><button class="src" id="tel" aria-pressed="false">Téléphone (DroidCam)</button></div>
+   <p class="doux">Placez la plaque dans le cadre vert, bien nette. Elle est lue en direct.</p>
    <div class="barre"><button class="btn plein" id="prendre" disabled>Prendre la photo</button><button id="fermer">Fermer la caméra</button></div>
-   <label class="doux" for="choix">Caméra</label> <select id="choix"></select>
+   <div id="liste" hidden><label class="doux" for="choix">Toutes les caméras</label> <select id="choix"></select></div>
   </div>
   <div class="barre" id="outils" hidden>
    <input type="file" id="f2" accept="image/*"><label class="btn" for="f2">Autre photo</label>
@@ -80,7 +83,7 @@ function dessiner(){
   x.fillStyle='rgba(0,0,0,.5)';x.beginPath();x.rect(0,0,c.width,c.height);x.rect(a,b,w,h);x.fill('evenodd');
   x.strokeStyle='#4cc38a';x.lineWidth=Math.max(2,c.width/300);x.strokeRect(a,b,w,h);
 }
-function etat(t,k){$('etat').textContent=t;$('etat').className=k||'doux'}
+function etat(t,k){if($('etat').textContent!==t)$('etat').textContent=t;$('etat').className=k||'doux'}
 function vider(){for(const i of['num','lettre','reg'])$(i).textContent='–';$('suite').hidden=true;$('copier').disabled=true}
 async function ouvrir(blob,zone){
   fermerCamera();
@@ -93,28 +96,36 @@ async function ouvrir(blob,zone){
   if(zone||n.width/n.height>=1.15&&n.width/n.height<8&&n.width<900||n.width/n.height>=2)lire();
   else{vider();etat('Tracez un cadre autour de la plaque pour la lire.')}
 }
+async function envoyer(toile,type){
+  const corps=await new Promise(r=>toile.toBlob(r,type,.92));
+  const rep=await fetch('/lire',{method:'POST',body:corps}),j=await rep.json();
+  if(!rep.ok)throw Error(j.detail);
+  return j;
+}
+const panne=e=>e instanceof TypeError?'Le serveur ne répond pas. Relancez python app.py.':e.message;
+function afficher(j,muet){
+  const l=j.lectures,p=l[0],pc=v=>v>.995?'plus de 99 %':Math.round(v*100)+' %';
+  $('num').textContent=p.numero;$('lettre').textContent=p.lettre;$('reg').textContent=p.region;
+  texte=`${p.numero} | ${p.lettre} | ${p.region}`;$('copier').disabled=false;
+  if(!muet)p.confiance>=j.seuil?etat(flux?`Lue en direct, confiance ${pc(p.confiance)}`:`Confiance ${pc(p.confiance)}, lue en ${Math.round(j.ms)} ms`,'ok')
+    :etat(`À vérifier : confiance ${pc(p.confiance)}`,'moyen');
+  const o=l.slice(1).filter(v=>v.confiance>=.02);
+  $('suite').hidden=!o.length;$('autres').replaceChildren(...o.map(v=>{
+    const li=document.createElement('li'),s=document.createElement('bdi'),t=document.createElement('span');
+    s.dir='ltr';s.textContent=`${v.numero} | ${v.lettre} | ${v.region}`;t.textContent=pc(v.confiance);li.append(s,t);return li}));
+}
 async function lire(){
   const moi=++tour,k=img.width/c.width,[a,b,w,h]=(cadre||[0,0,c.width,c.height]).map(v=>v*k);
   const d=document.createElement('canvas');d.width=Math.max(1,Math.round(w));d.height=Math.max(1,Math.round(h));
   d.getContext('2d').drawImage(img,a,b,w,h,0,0,d.width,d.height);
   etat('Lecture…');
   try{
-    const corps=await new Promise(r=>d.toBlob(r,'image/png'));
-    const rep=await fetch('/lire',{method:'POST',body:corps}),j=await rep.json();
+    const j=await envoyer(d,'image/png');
     if(moi!==tour)return;
-    if(!rep.ok)throw Error(j.detail);
     const l=j.lectures;vider();
     if(!l.length||l[0].confiance<.2){etat('Aucune plaque lisible. Cadrez la plaque de plus près.','err');return}
-    const p=l[0],pc=v=>v>.995?'plus de 99 %':Math.round(v*100)+' %';
-    $('num').textContent=p.numero;$('lettre').textContent=p.lettre;$('reg').textContent=p.region;
-    texte=`${p.numero} | ${p.lettre} | ${p.region}`;$('copier').disabled=false;
-    p.confiance>=j.seuil?etat(`Confiance ${pc(p.confiance)}, lue en ${Math.round(j.ms)} ms`,'ok')
-      :etat(`À vérifier : confiance ${pc(p.confiance)}`,'moyen');
-    const o=l.slice(1).filter(v=>v.confiance>=.02);
-    $('suite').hidden=!o.length;$('autres').replaceChildren(...o.map(v=>{
-      const li=document.createElement('li'),s=document.createElement('bdi'),t=document.createElement('span');
-      s.dir='ltr';s.textContent=`${v.numero} | ${v.lettre} | ${v.region}`;t.textContent=pc(v.confiance);li.append(s,t);return li}));
-  }catch(e){if(moi===tour){vider();etat(e instanceof TypeError?"Le serveur ne répond pas. Relancez python app.py.":e.message,'err')}}
+    afficher(j);
+  }catch(e){if(moi===tour){vider();etat(panne(e),'err')}}
 }
 function pos(e){const r=c.getBoundingClientRect();return[Math.min(c.width,Math.max(0,(e.clientX-r.left)*c.width/r.width)),Math.min(c.height,Math.max(0,(e.clientY-r.top)*c.height/r.height))]}
 c.onpointerdown=e=>{debut=pos(e);c.setPointerCapture(e.pointerId)};
@@ -129,7 +140,9 @@ addEventListener('dragover',e=>{e.preventDefault();$('zone').classList.add('surv
 addEventListener('dragleave',()=>$('zone').classList.remove('survol'));
 addEventListener('drop',e=>{e.preventDefault();$('zone').classList.remove('survol');const f=e.dataTransfer.files[0];if(f){choisi();ouvrir(f)}});
 // Caméra : webcam du PC, ou téléphone vu comme une webcam (DroidCam, Iriun...)
-let flux=null,essai=0;
+let flux=null,essai=0,silence=0;
+const estTel=d=>/droidcam|iriun|ivcam|epoccam/i.test(d.label);
+const memoire={lire(){try{return localStorage.getItem('camera')}catch{return null}},ecrire(v){try{localStorage.setItem('camera',v)}catch{}}};
 const arreter=()=>{if(flux)for(const t of flux.getTracks()){t.onended=null;t.stop()}flux=null;$('v').srcObject=null;$('prendre').disabled=true};
 function fermerCamera(){
   essai++;arreter();$('direct').hidden=$('reglages').hidden=true;
@@ -139,6 +152,9 @@ async function cameras(){return(await navigator.mediaDevices.enumerateDevices())
 async function lister(actif){
   const l=await cameras();
   $('choix').replaceChildren(...l.map((d,i)=>new Option(d.label||'Caméra '+(i+1),d.deviceId,false,d.deviceId===actif)));
+  $('liste').hidden=l.length<3;                    // deux caméras : les boutons suffisent
+  const a=l.find(d=>d.deviceId===actif);
+  $('tel').setAttribute('aria-pressed',!!a&&estTel(a));$('pc').setAttribute('aria-pressed',!!a&&!estTel(a));
   return l;
 }
 function souci(e){
@@ -156,19 +172,20 @@ async function camera(id){
   try{
     try{f=await demander(id)}catch(e){
       // la caméra par défaut peut être occupée alors que DroidCam est libre
-      const d=!id&&e.name!=='NotAllowedError'&&(await cameras()).find(d=>/droidcam|iriun/i.test(d.label));
+      const d=!id&&e.name!=='NotAllowedError'&&(await cameras()).find(estTel);
       if(!d)throw e;f=await demander(d.deviceId);
     }
     let actif=f.getVideoTracks()[0].getSettings().deviceId;
-    if(!id){                                       // premier démarrage : préférer le téléphone
-      const d=(await cameras()).find(d=>/droidcam|iriun/i.test(d.label));
+    if(!id){                                       // dernier choix, sinon le téléphone s'il est connecté
+      const l=await cameras(),pc=memoire.lire()==='pc',a=l.find(d=>d.deviceId===actif);
+      const d=a&&estTel(a)!==pc?a:l.find(d=>estTel(d)!==pc);
       if(d&&d.deviceId!==actif)try{const g=await demander(d.deviceId);f.getTracks().forEach(t=>t.stop());f=g;actif=d.deviceId}catch{}
     }
     if(moi!==essai){f.getTracks().forEach(t=>t.stop());return}
     flux=f;f.getVideoTracks()[0].onended=()=>{arreter();etat('La caméra s\'est déconnectée.','err')};
     await lister(actif);$('v').srcObject=f;await $('v').play();
     if(moi!==essai)return;
-    $('prendre').disabled=false;etat('Caméra prête');
+    $('prendre').disabled=false;silence=0;etat('Cherche une plaque…');direct(moi);
   }catch(e){
     if(f)f.getTracks().forEach(t=>t.stop());
     if(moi!==essai)return;
@@ -180,12 +197,46 @@ async function camera(id){
 }
 for(const b of document.querySelectorAll('.cam'))b.onclick=()=>camera();
 $('choix').onchange=e=>camera(e.target.value);
+async function source(type){
+  const moi=essai,l=await cameras();if(moi!==essai)return;
+  const d=l.find(d=>estTel(d)===(type==='tel'));
+  if(!d){
+    silence=performance.now()+5000;                 // laisse le temps de lire le message
+    etat(type==='tel'?'Téléphone introuvable. Démarrez DroidCam sur le téléphone et sur le PC, puis recliquez.':'Aucune caméra trouvée sur ce PC.','err');return}
+  memoire.ecrire(type);camera(d.deviceId);
+}
+$('pc').onclick=()=>source('pc');$('tel').onclick=()=>source('tel');
+function viseur(){                                  // cadre vert, en pixels de la vidéo
+  const v=$('v'),w=v.videoWidth,h=v.videoHeight,r=v.getBoundingClientRect(),g=$('guide').getBoundingClientRect(),s=w/r.width;
+  const x0=Math.max(0,(g.left-r.left)*s),y0=Math.max(0,(g.top-r.top)*s);
+  return[x0,y0,Math.min(w-x0,g.width*s),Math.min(h-y0,g.height*s)];
+}
+// Lecture en direct : une plaque s'affiche quand 3 des 5 dernières images donnent la même lecture sûre.
+async function direct(moi){
+  const v=$('v'),k=document.createElement('canvas'),x=k.getContext('2d');let votes=[];
+  $('guide').classList.remove('lu');
+  while(moi===essai&&flux){
+    const debutLecture=performance.now();let pause=80;
+    if(!document.hidden&&v.videoWidth)try{
+      const[a,b,w,h]=viseur();k.width=Math.min(480,Math.round(w));k.height=Math.max(8,Math.round(k.width*h/w));
+      x.drawImage(v,a,b,w,h,0,0,k.width,k.height);
+      const j=await envoyer(k,'image/jpeg');
+      if(moi!==essai||!flux)return;
+      const p=j.lectures[0],cle=p&&p.confiance>=j.seuil?`${p.numero}|${p.lettre}|${p.region}`:'';
+      votes=[...votes.slice(-4),cle];
+      const sure=cle&&votes.filter(t=>t===cle).length>=3,muet=performance.now()<silence;
+      $('guide').classList.toggle('lu',!!sure);
+      if(sure)afficher(j,muet);
+      else if(!muet&&votes.length===5&&!votes.some(Boolean))etat(texte&&!$('copier').disabled?'Dernière plaque lue. Cherche une plaque…':'Cherche une plaque…');
+    }catch(e){if(moi!==essai||!flux)return;votes=[];$('guide').classList.remove('lu');etat(panne(e),'err');pause=1000}
+    await new Promise(r=>setTimeout(r,Math.max(10,pause-(performance.now()-debutLecture)*(pause<1000))));
+  }
+}
 $('fermer').onclick=()=>{fermerCamera();vider();etat(img?'Tracez un cadre autour de la plaque pour la lire.':"En attente d'une photo")};
 $('prendre').onclick=async()=>{
   const v=$('v'),k=document.createElement('canvas'),w=k.width=v.videoWidth,h=k.height=v.videoHeight;if(!w)return;
   k.getContext('2d').drawImage(v,0,0);
-  const r=v.getBoundingClientRect(),g=$('guide').getBoundingClientRect(),s=w/r.width,e=Math.min(1,2000/Math.max(w,h));
-  const x0=Math.max(0,(g.left-r.left)*s),y0=Math.max(0,(g.top-r.top)*s),zone=[x0,y0,Math.min(w-x0,g.width*s),Math.min(h-y0,g.height*s)].map(a=>a*e);
+  const e=Math.min(1,2000/Math.max(w,h)),zone=viseur().map(a=>a*e);
   ouvrir(await new Promise(r=>k.toBlob(r,'image/png')),zone);
 };
 addEventListener('pagehide',arreter);
